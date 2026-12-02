@@ -1,4 +1,4 @@
-Please run a health check of this database, the way an experienced DBA would before a change freeze. Use the saved database connection named "agent".
+Please run a health check of this database, the way an experienced DBA would. Use the saved database connection named "agent".
 
 Cover at least these areas:
 - STORAGE: tablespaces, the recovery area

@@ -7,7 +7,6 @@
 #      account HC_LEGACY, tablespace HC_SMALL and its datafile)
 #   2. rebuilds the agent's role from post 03's granted_views.txt alone
 #      (the health-check views are revoked)
-#   3. puts SQL Firewall back to enforcing
 # The evidence (answer key, checklist output, runs, scorecards) is kept.
 #
 # Run as the lab user. Asks for confirmation unless --yes is given.
@@ -35,7 +34,7 @@ case "${1:-}" in
     *)     die "usage: $0 [--yes]" ;;
 esac
 
-step "1/3 Drop the seeded problems"
+step "1/2 Drop the seeded problems"
 if ! output="$(db_sqlplus <<SQL
 whenever sqlerror exit failure
 set feedback off heading off pagesize 0
@@ -62,12 +61,9 @@ fi
 grep -q CLEANUP_COMPLETE <<< "${output}" || { echo "${output}" >&2; die "unexpected output from SQL*Plus."; }
 info "Dropped (where present): ${HC_SCHEMA}, ${HC_LEGACY_USER}, ${HC_TABLESPACE}."
 
-step "2/3 The agent's role back to post 03"
+step "2/2 The agent's role back to post 03"
 # No EXTRA_VIEW_FILES: only post 03's granted_views.txt is granted.
 env -u EXTRA_VIEW_FILES "${POST03_DIR}/01_least_privilege.sh"
-
-step "3/3 SQL Firewall back to enforcing"
-"${POST03_DIR}/04_sql_firewall.sh" enforce
 
 step "Done"
 info "Evidence kept in ${POST05_OUT}."

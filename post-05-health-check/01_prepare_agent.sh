@@ -5,12 +5,10 @@
 # Puts the agent's account into its post 05 state, deliberately and visibly:
 #   1. its role is rebuilt from post 03's granted_views.txt PLUS this folder's
 #      health_check_views.txt (the views the checklist script reads, no more)
-#   2. SQL Firewall goes to OBSERVE mode: the allow-list taught in post 03 is
-#      for a different job, so it logs the health-check SQL instead of blocking it
-#   3. a check that post 04's audit policy is on, so the run is recorded
+#   2. a check that post 04's audit policy is on, so the run is recorded
 #
 # Grants stay the limit: CREATE SESSION + SELECT on listed views, nothing else.
-# Run as the lab user. Safe to rerun. 99_cleanup.sh reverts steps 1 and 2.
+# Run as the lab user. Safe to rerun. 99_cleanup.sh reverts step 1.
 # =============================================================================
 
 # Stop on errors (-e), unset variables (-u) and failures inside pipelines.
@@ -26,17 +24,13 @@ require_lab_user
 # The database must be up.
 require_database
 
-step "1/3 Widen the agent's role for the health check"
+step "1/2 Widen the agent's role for the health check"
 # Post 03's script does the work: revoke everything, then grant exactly the
 # views in both lists. The extra list is passed by name, so what was added is
 # always one file you can read.
 EXTRA_VIEW_FILES="${POST05_DIR}/health_check_views.txt" "${POST03_DIR}/01_least_privilege.sh"
 
-step "2/3 SQL Firewall to observe mode"
-# Logs every statement outside the post 03 allow-list, blocks none.
-"${POST03_DIR}/04_sql_firewall.sh" observe
-
-step "3/3 Is the agent audited?"
+step "2/2 Is the agent audited?"
 # Post 04's policy must be enabled for the agent, or the run leaves no record.
 enabled="$(db_sqlplus <<SQL | tr -d '[:space:]'
 set heading off feedback off pagesize 0
