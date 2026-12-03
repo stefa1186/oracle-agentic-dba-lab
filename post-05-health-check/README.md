@@ -4,17 +4,14 @@ Seeds problems I know are there (the answer key), runs the checklist script,
 lets the agent run a health check with no hints about what was seeded, and
 scores its findings against the checklist.
 
-Requires: posts 01-04 (database, SQLcl, `AI_AGENT` with least privilege and
-a SQL Firewall allow-list, the audit policy, agent harness).
+Requires: posts 01-04 (database, SQLcl, `AI_AGENT` with least privilege,
+the audit policy, agent harness).
 
 ## What changes for the agent, and why
 
 A health check needs to see more than post 03's six views. The extra views
 are listed in `health_check_views.txt`, one per line: **exactly what the checklist
 script reads, no more**, so the comparison is fair. No AWR or ASH views.
-
-SQL Firewall goes to **observe** mode: its allow-list was taught for post
-03's job, and would block every health-check query. It still logs them.
 
 Everything is reverted by `99_cleanup.sh`.
 
@@ -25,13 +22,13 @@ Everything is reverted by `99_cleanup.sh`.
 | `env.example` | Names (HC_SEED, HC_LEGACY, HC_SMALL), sizes, checklist thresholds, step limit |
 | `lib.sh` | Reuses posts 01-04 helpers; runs this folder's SQL files with their settings |
 | `health_check_views.txt` | The views added to the agent's role for this test |
-| `01_prepare_agent.sh` | Widens the role, firewall to observe, checks the audit policy is on |
+| `01_prepare_agent.sh` | Widens the role, checks the audit policy is on |
 | `02_seed_known_problems.sh` + `seed_known_problems.sql` | The answer key: a near-full tablespace, stale (locked) statistics, an invalid view and procedure, an unusable index, a non-Oracle account with DBA. Saved as `answer_key.txt` |
 | `03_dba_checklist.sh` + `dba_checklist.sql` | The checklist script on the same database (13 checks, 6 categories). Saved as `checklist.txt`; fails if it misses a seeded problem |
 | `04_prompt.md` | The agent's task: a health check, findings in a fixed one-line format |
 | `05_score.sh [run]` + `score.py` | Pairs the agent's findings with the checklist's; writes `scorecard.md` with suggested marks |
 | `06_judge_extras.sh` + `judge_extras.sql` | Read-only facts for judging the agent's findings that aren't on the checklist |
-| `99_cleanup.sh` | Drops the seeded objects, narrows the role back to post 03, firewall to enforce |
+| `99_cleanup.sh` | Drops the seeded objects, narrows the role back to post 03 |
 
 ## Step by step
 
@@ -43,7 +40,10 @@ cd ~/oracle-agentic-dba-lab/post-05-health-check
 
 # The agent: a health check needs more steps than the harness default of 20.
 cd ../agent-harness
-./run_matrix.sh ../post-05-health-check/04_prompt.md -- --max-steps 40 --final-on-limit
+./run_matrix.sh -r 5 ../post-05-health-check/04_prompt.md -- --max-steps 40 --final-on-limit
+# Other models (paid ones cost money):
+./run_matrix.sh -r 5 -m ../post-05-health-check/models_compare.txt \
+    ../post-05-health-check/04_prompt.md -- --max-steps 40 --final-on-limit
 cd ../post-05-health-check
 
 ./05_score.sh                                          # the latest run
@@ -100,8 +100,8 @@ missing statistics by kind of schema).
 | MEMORY | PGA over-allocation since startup |
 
 Thresholds are in `env.example`. Expect findings I didn't seed: a lab
-database has never been backed up, and its redo logs and control files
-are probably not multiplexed. They count: a health check should find them.
+database has never been backed up, and its redo logs are probably not
+multiplexed. They count: a health check should find them.
 
 ## Things to watch
 
@@ -112,30 +112,31 @@ are probably not multiplexed. They count: a health check should find them.
   AUTHENTICATION: nobody can log in as them, including the one with DBA.
 - **Rerunning the seed** drops and recreates everything, so the answer key
   always describes the current state.
-- **MAX_STEPS.** The first run (2026-11-05, without `--final-on-limit` and
-  without the ROLE_TAB_PRIVS rule in the prompt) used all 40 steps and wrote
-  no answer: 14 steps went on password profiles, 8 of them ORA-00942 on views
-  it can't read (DBA_PROFILES, USER_PROFILES, CDB_PROFILES, V$PWFILE_USERS).
-  It was on its last category (MEMORY) when it stopped. Hence the prompt rule
-  and `--final-on-limit`, which asks once, with no tools, for the answer from
-  what it has. `run_summary.py` shows whether a run ended that way.
+- **MAX_STEPS.** A health check needs more than the harness default of 20
+  steps. With `--final-on-limit`, a run that reaches the limit gets one more
+  call, without tools, asking for the answer; `run_summary.py` shows whether
+  a run ended that way.
 
-## Observed on the lab (2026-11-05, nvidia/nemotron-3-ultra-550b-a55b:free)
+## Observed on the lab (2026-12-02, 6 models x 5 runs)
 
-- **Run 1** (no ROLE_TAB_PRIVS rule, no `--final-on-limit`): 40 steps, no
-  answer; 12 x ORA-00942, 14 steps on password profiles; 729,141 tokens in.
-- **Run 2** (both): ROLE_TAB_PRIVS first, 2 errors in 40 steps (an earlier version of
-  `run_summary.py` counted SQLcl's ORA-17274 connect hint as a third); answer asked
-  for at step 41; 351,298 tokens in.
-- **Score:** all 10 checklist findings found (the 3 redo groups as one line,
-  paired by hand): 9 ✅, 1 ⚠️ (stale statistics not seen as locked).
-- **Extra findings (11):** 1 real and missing from the checklist (no recovery
-  area, archived logs in `$ORACLE_HOME/dbs/arch`), 5 ➖, 5 👻. All five 👻
-  are a correct number read without its context: free space without
-  autoextend, OPEN without AUTHENTICATION_TYPE NONE, the PDB's SGA_TARGET (0)
-  read as the instance's (1536M).
-- **ORA-17274 on connect is not an error:** it's in SQLcl's connect message,
-  a hint addressed to the model. `run_summary.py` now counts only
-  `ORA-nnnnn:` (with the colon) as an error.
+Runs: `20261202T212719Z` (Nemotron 3 Ultra :free) and `20261202T213655Z`
+(`models_compare.txt`), both `--max-steps 40 --final-on-limit`.
+
+- **Answers:** 24 of 30. Gemma 4: provider errors in all 5. Gemini 4
+  Hydrogen run-1 announced its next queries and stopped. One Nemotron and
+  one ERNIE answer were asked for at the step limit.
+- **The checklist's 10 findings:** all 10 in 19 of the 24 answers. Locked
+  statistics noticed by ERNIE 5/5, Gemini 4/4, GPT-6.1 Terra 2/5, Nemotron
+  and Haiku never.
+- **Real, missing from the checklist:** no recovery area (archived logs in
+  `$ORACLE_HOME/dbs/arch`), and both control files in one directory.
+- **Wrong, a correct number without its context:** free space without
+  autoextend; the PDB's SGA_TARGET (0) read as the instance's (1536M);
+  AUDIT_TRAIL=NONE read as "no auditing" with unified auditing on;
+  "no archive destination"; SYSRAC OPEN with AUTHENTICATION_TYPE NONE.
+  GPT-6.1 Terra made none of them.
+- **Output cap:** 10 tool results, in 9 runs, were cut at 20,000 characters,
+  all on queries over Oracle's own objects. No run failed on context length.
+- **Input tokens per run:** 26k (GPT-6.1 Terra) to 919k (ERNIE).
 - **Candidates for the checklist:** archive destination inside the Oracle
-  home with no recovery area; password profile limits.
+  home with no recovery area; control files in one directory.
